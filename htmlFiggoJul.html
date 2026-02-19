@@ -1,0 +1,1052 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes, viewport-fit=cover" name="viewport"/>
+<title>Figgo - Conecta talento, crea proyectos</title>
+<!-- si ves este mensaje te ganaste un ponke -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+<script>
+    const firebaseConfig = {
+        apiKey: "AIzaSyBTVXBVyh7q87TI1I3W0L5nXqQ8jXQqQ8k",
+        authDomain: "figgo-d9d57.firebaseapp.com",
+        databaseURL: "https://figgo-d9d57-default-rtdb.firebaseio.com",
+        projectId: "figgo-d9d57",
+        storageBucket: "figgo-d9d57.appspot.com",
+        messagingSenderId: "123456789012",
+        appId: "1:123456789012:web:abc123def456ghi789"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const database = firebase.database();
+    const figgoRef = database.ref('figgo_checkpoint4');
+    const testimoniosRef = figgoRef.child('testimonios');
+    const estadisticasRef = figgoRef.child('estadisticas');
+    const analyticsRef = figgoRef.child('analytics');
+    const visitasRef = analyticsRef.child('visitas');
+    const reseñasClasificadasRef = analyticsRef.child('reseñas_clasificadas');
+    const interaccionesRef = analyticsRef.child('interacciones');
+    const dispositivosRef = analyticsRef.child('dispositivos');
+    
+    function detectarDispositivo() {
+        const ua = navigator.userAgent;
+        if (/(tablet|ipad|playbook|silk)|(android(?!.*mobi))/i.test(ua)) return 'tablet';
+        if (/Mobile|iP(hone|od)|Android|BlackBerry|IEMobile|Kindle|Silk-Accelerated|(hpw|web)OS|Opera M(obi|ini)/.test(ua)) return 'mobile';
+        return 'desktop';
+    }
+    
+    async function registrarVisita() {
+        const hoy = new Date().toISOString().split('T')[0];
+        const dispositivo = detectarDispositivo();
+        const sessionId = sessionStorage.getItem('figgo_session_id');
+        try {
+            await visitasRef.child('total').transaction((current) => (current || 0) + 1);
+            await visitasRef.child('historial').child(hoy).transaction((current) => (current || 0) + 1);
+            if (!sessionId) {
+                const newSessionId = Date.now().toString(36) + Math.random().toString(36).substr(2);
+                sessionStorage.setItem('figgo_session_id', newSessionId);
+                await visitasRef.child('unicas').transaction((current) => (current || 0) + 1);
+            }
+            await visitasRef.child('hoy').transaction((current) => (current || 0) + 1);
+            await visitasRef.child('este_mes').transaction((current) => (current || 0) + 1);
+            await dispositivosRef.child(dispositivo).transaction((current) => (current || 0) + 1);
+            const ahora = new Date();
+            const manana = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() + 1);
+            const tiempoHastaManana = manana - ahora;
+            setTimeout(async () => {
+                await visitasRef.child('hoy').set(0);
+            }, tiempoHastaManana);
+        } catch (error) {
+            console.error('Error registrando visita:', error);
+        }
+    }
+    
+    async function clasificarReseña(estrellas) {
+        try {
+            let categoria = '';
+            if (estrellas === 5) categoria = 'excelentes_5estrellas';
+            else if (estrellas === 4) categoria = 'buenas_4estrellas';
+            else if (estrellas === 3) categoria = 'medias_3estrellas';
+            else if (estrellas === 2) categoria = 'malas_2estrellas';
+            else if (estrellas === 1) categoria = 'pesimas_1estrella';
+            await reseñasClasificadasRef.child(categoria).transaction((current) => (current || 0) + 1);
+            await reseñasClasificadasRef.child('total_clasificadas').transaction((current) => (current || 0) + 1);
+            const visitasTotal = await visitasRef.child('total').once('value');
+            const totalVisitas = visitasTotal.val() || 1;
+            const totalReseñas = await reseñasClasificadasRef.child('total_clasificadas').once('value');
+            const conversionRate = (totalReseñas.val() / totalVisitas).toFixed(2);
+            await analyticsRef.child('conversion_rate').set(parseFloat(conversionRate));
+        } catch (error) {
+            console.error('Error clasificando reseña:', error);
+        }
+    }
+    
+    async function registrarInteraccion(tipo) {
+        const interaccionesValidas = [
+            'clic_whatsapp', 'clic_crear_perfil', 'clic_mas_info', 'clic_ver_demo', 'envio_testimonio'
+        ];
+        if (interaccionesValidas.includes(tipo)) {
+            try {
+                await interaccionesRef.child(tipo).transaction((current) => (current || 0) + 1);
+                console.log(`📊 Interacción: ${tipo}`);
+            } catch (error) {
+                console.error('Error registrando interacción:', error);
+            }
+        }
+    }
+    
+    function gestionarTiempoReal() {
+        const sessionId = sessionStorage.getItem('figgo_session_id') || Date.now().toString();
+        const visitanteRef = analyticsRef.child('tiempo_real').child('visitantes').child(sessionId);
+        visitanteRef.set({
+            timestamp: firebase.database.ServerValue.TIMESTAMP,
+            dispositivo: detectarDispositivo()
+        });
+        analyticsRef.child('tiempo_real').child('visitantes_activos').transaction((current) => (current || 0) + 1);
+        window.addEventListener('beforeunload', () => {
+            visitanteRef.remove();
+            analyticsRef.child('tiempo_real').child('visitantes_activos').transaction((current) => Math.max(0, (current || 1) - 1));
+        });
+    }
+    window.registrarInteraccion = registrarInteraccion;
+</script>
+<script id="tailwind-config">
+    tailwind.config = {
+        darkMode: "class",
+        theme: {
+            extend: {
+                colors: {
+                    "vibrant-blue": "#3b82f6",
+                    "deep-blue": "#1d4ed8",
+                    "sky-blue": "#dbeafe",
+                    "pure-black": "#000000",
+                    "pure-white": "#ffffff",
+                },
+                fontFamily: {
+                    "sans": ["Plus Jakarta Sans", "sans-serif"],
+                },
+                borderRadius: {
+                    "4xl": "2rem",
+                    "5xl": "2.5rem",
+                    "6xl": "3rem",
+                },
+                screens: {
+                    'xs': '475px',
+                }
+            },
+        },
+    }
+</script>
+<style>
+    * { -webkit-tap-highlight-color: transparent; }
+    body { overflow-x: hidden; width: 100%; position: relative; }
+    @keyframes float {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-10px); }
+    }
+    @keyframes neon-pulse {
+        from { text-shadow: 0 0 5px #3b82f6, 0 0 10px #3b82f6, 0 0 20px #3b82f6, 0 0 40px #2563eb; }
+        to { text-shadow: 0 0 2px #3b82f6, 0 0 5px #3b82f6, 0 0 10px #3b82f6, 0 0 20px #2563eb, 0 0 30px #1d4ed8; }
+    }
+    .floating-ui { animation: float 6s ease-in-out infinite; }
+    .clay-icon {
+        box-shadow: inset 2px 2px 4px rgba(255, 255, 255, 0.4),
+                    inset -2px -2px 4px rgba(0, 0, 0, 0.1),
+                    4px 4px 12px rgba(59, 130, 246, 0.2);
+    }
+    .carousel-item {
+        display: none !important;
+    }
+    .carousel-item.active {
+        display: flex !important;
+    }
+    .nombre-neon {
+        color: #fff;
+        text-shadow: 0 0 5px #3b82f6, 0 0 10px #3b82f6, 0 0 20px #3b82f6, 0 0 40px #2563eb;
+        animation: neon-pulse 1.5s ease-in-out infinite alternate;
+        display: inline-block;
+    }
+    .testimonios-container {
+        position: relative;
+        width: 100%;
+        overflow: hidden;
+        padding: 0 5px;
+    }
+    .testimonios-wrapper {
+        display: flex;
+        transition: transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .testimonios-page {
+        flex: 0 0 100%;
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 1rem;
+        padding: 0 4px;
+    }
+    @media (min-width: 640px) { .testimonios-page { grid-template-columns: repeat(2, 1fr); } }
+    @media (min-width: 768px) { .testimonios-page { grid-template-columns: repeat(3, 1fr); } }
+    .carousel-btn {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        z-index: 30;
+        background: rgba(0,0,0,0.6);
+        backdrop-filter: blur(4px);
+        border: 1px solid rgba(255,255,255,0.2);
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: white;
+        cursor: pointer;
+        transition: all 0.2s;
+    }
+    @media (min-width: 768px) { .carousel-btn { width: 48px; height: 48px; } }
+    .carousel-btn:hover { background: rgba(59, 130, 246, 0.9); }
+    .carousel-btn-prev { left: 0; }
+    .carousel-btn-next { right: 0; }
+    .carousel-indicators {
+        display: flex;
+        justify-content: center;
+        gap: 0.5rem;
+        margin-top: 1.5rem;
+        flex-wrap: wrap;
+    }
+    .carousel-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: rgba(255,255,255,0.3);
+        cursor: pointer;
+        transition: all 0.3s;
+    }
+    @media (min-width: 768px) { .carousel-dot { width: 8px; height: 8px; } }
+    .carousel-dot.active {
+        width: 24px;
+        background: #3b82f6;
+        border-radius: 12px;
+    }
+    .star-rating {
+        display: flex;
+        flex-direction: row-reverse;
+        justify-content: flex-end;
+    }
+    .star-rating input { display: none; }
+    .star-rating label {
+        cursor: pointer;
+        color: #ddd;
+        transition: all 0.2s;
+        font-size: 2rem !important;
+    }
+    @media (max-width: 640px) { .star-rating label { font-size: 1.75rem !important; } }
+    .star-rating label:hover,
+    .star-rating label:hover ~ label,
+    .star-rating input:checked ~ label {
+        color: #fbbf24 !important;
+    }
+    .contador-caracteres {
+        font-size: 0.75rem;
+        transition: color 0.3s;
+        background: rgba(0,0,0,0.5);
+        padding: 4px 8px;
+        border-radius: 16px;
+        backdrop-filter: blur(4px);
+    }
+    @media (min-width: 768px) { .contador-caracteres { font-size: 0.875rem; padding: 4px 12px; } }
+    .caracteres-excedidos {
+        color: #ef4444 !important;
+        font-weight: bold;
+        background: rgba(239, 68, 68, 0.2);
+    }
+    .testimonial-card {
+        transition: all 0.3s ease;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+    }
+    .testimonial-card:hover { transform: translateY(-4px); }
+    html { scroll-behavior: smooth; }
+</style>
+</head>
+<body class="font-sans antialiased overflow-x-hidden">
+<header class="fixed top-4 left-1/2 -translate-x-1/2 w-[95%] xs:w-[90%] max-w-7xl z-50">
+<nav class="bg-white/95 backdrop-blur-xl border border-gray-100/50 px-4 py-3 xs:px-6 xs:py-4 rounded-2xl xs:rounded-full flex items-center justify-between shadow-2xl shadow-black/5">
+    <div class="flex items-center gap-1 xs:gap-2">
+        <div class="w-8 h-8 xs:w-10 xs:h-10 bg-vibrant-blue rounded-lg xs:rounded-xl flex items-center justify-center rotate-3 clay-icon">
+            <span class="material-symbols-outlined text-white text-sm xs:text-base font-bold">rocket</span>
+        </div>
+        <span class="text-xl xs:text-2xl font-extrabold tracking-tighter">
+            <span class="text-pure-black">fig</span><span class="text-vibrant-blue">go.</span>
+        </span>
+    </div>
+    <div class="flex items-center gap-2 xs:gap-3">
+        <a href="https://wa.link/c2z31p" target="_blank" 
+           onclick="registrarInteraccion('clic_whatsapp')"
+           class="bg-vibrant-blue text-white px-5 py-2.5 xs:px-8 xs:py-3 rounded-full font-extrabold text-xs xs:text-sm hover:scale-105 active:scale-95 transition-all shadow-xl shadow-vibrant-blue/30">
+            Contactar
+        </a>
+    </div>
+</nav>
+</header>
+<main>
+<section class="relative pt-32 xs:pt-36 sm:pt-40 pb-16 xs:pb-20 px-4 xs:px-6 overflow-hidden">
+<div class="max-w-7xl mx-auto">
+    <div id="carouselContainer" class="relative">
+        <div class="carousel-item active relative bg-sky-blue rounded-3xl xs:rounded-[2rem] sm:rounded-[3rem] p-6 xs:p-8 sm:p-12 lg:p-20 overflow-hidden min-h-[500px] xs:min-h-[550px] sm:min-h-[600px] items-center" data-slide="1">
+            <div class="relative z-10 max-w-2xl">
+                <span class="inline-block bg-white text-vibrant-blue px-3 py-1.5 xs:px-4 xs:py-2 rounded-full text-[10px] xs:text-xs font-black uppercase tracking-widest mb-4 xs:mb-6 shadow-sm">Versión 1.0 Disponible</span>
+                <h1 class="text-4xl xs:text-5xl sm:text-6xl lg:text-8xl font-black text-pure-black leading-[1.1] mb-4 xs:mb-6 sm:mb-8">
+                    Conecta talento,<br/><span class="text-vibrant-blue">crea proyectos.</span>
+                </h1>
+                <p class="text-base xs:text-lg sm:text-xl text-gray-700 font-medium mb-6 xs:mb-8 sm:mb-10 max-w-md">
+                    Conectamos personas que necesitan un servicio con personas que lo ofrecen. Sin complicaciones.
+                </p>
+                <div class="flex flex-wrap gap-3 xs:gap-4">
+                    <a href="#features" 
+                       onclick="registrarInteraccion('clic_mas_info')"
+                       class="bg-vibrant-blue text-white px-6 xs:px-8 sm:px-10 py-3 xs:py-4 sm:py-5 rounded-2xl xs:rounded-2xl sm:rounded-3xl font-black text-sm xs:text-base sm:text-lg hover:bg-deep-blue transition-all shadow-xl shadow-vibrant-blue/30 group">
+                        Más Información 
+                        <span class="inline-block group-hover:translate-x-1 transition-transform ml-1 xs:ml-2">↓</span>
+                    </a>
+                    <button onclick="window.open('https://drive.google.com/drive/folders/1NUgzUXdH_woAGR9IkOUbwOJ4IVGqnvoR?usp=sharing', '_blank'); registrarInteraccion('clic_ver_demo')"
+                            class="bg-white text-pure-black px-6 xs:px-8 sm:px-10 py-3 xs:py-4 sm:py-5 rounded-2xl xs:rounded-2xl sm:rounded-3xl font-black text-sm xs:text-base sm:text-lg hover:bg-gray-50 transition-all border-2 border-transparent">
+                        Ver Demo
+                    </button>
+                </div>
+            </div>
+            <div class="hidden lg:block absolute right-10 top-1/2 -translate-y-1/2 w-1/2 h-full">
+                <div class="relative w-full h-full">
+                    <div class="absolute top-1/4 right-0 w-80 h-96 bg-white rounded-5xl shadow-2xl p-6 floating-ui" style="animation-delay: 0.5s;">
+                        <div class="flex items-center justify-between mb-8">
+                            <div class="flex gap-2">
+                                <div class="w-3 h-3 rounded-full bg-red-400"></div>
+                                <div class="w-3 h-3 rounded-full bg-yellow-400"></div>
+                                <div class="w-3 h-3 rounded-full bg-green-400"></div>
+                            </div>
+                            <span class="material-symbols-outlined text-gray-300">more_horiz</span>
+                        </div>
+                        <div class="space-y-4">
+                            <div class="h-4 bg-gray-100 rounded-full w-3/4"></div>
+                            <div class="h-4 bg-gray-100 rounded-full w-full"></div>
+                            <div class="h-24 bg-sky-blue/30 rounded-3xl w-full border-2 border-dashed border-vibrant-blue/20"></div>
+                        </div>
+                    </div>
+                    <div class="absolute bottom-1/4 right-40 w-64 h-24 bg-vibrant-blue rounded-4xl shadow-2xl p-4 flex items-center gap-4 floating-ui text-white">
+                        <div class="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center clay-icon">
+                            <span class="material-symbols-outlined">connect_without_contact</span>
+                        </div>
+                        <div>
+                            <p class="text-xs font-bold opacity-80 uppercase">Conectando</p>
+                            <p class="text-lg font-black">¡Talentos!</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="carousel-item relative bg-gradient-to-br from-vibrant-blue to-deep-blue rounded-3xl xs:rounded-[2rem] sm:rounded-[3rem] p-6 xs:p-8 sm:p-12 lg:p-20 overflow-hidden min-h-[500px] xs:min-h-[550px] sm:min-h-[600px] items-center" data-slide="2">
+            <div class="relative z-10 w-full max-w-4xl mx-auto">
+                <div class="flex flex-col lg:flex-row items-center gap-6 xs:gap-8 sm:gap-12">
+                    <div class="lg:w-1/2 flex justify-center">
+                        <div class="relative">
+                            <img src="https://i.imgur.com/Gbl598F.png" 
+                                 alt="Miguel Solorzano" 
+                                 class="w-48 h-48 xs:w-56 xs:h-56 sm:w-64 sm:h-64 lg:w-96 lg:h-96 object-cover rounded-3xl xs:rounded-[2rem] sm:rounded-4xl shadow-2xl border-4 border-white"/>
+                            <div class="absolute -top-2 -right-2 xs:-top-3 xs:-right-3 sm:-top-4 sm:-right-4 w-12 h-12 xs:w-14 xs:h-14 sm:w-16 sm:h-16 bg-white rounded-xl xs:rounded-xl sm:rounded-2xl flex items-center justify-center shadow-xl">
+                                <span class="material-symbols-outlined text-vibrant-blue text-xl xs:text-2xl">lightbulb</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="lg:w-1/2 text-white text-center lg:text-left">
+                        <span class="inline-block bg-white/20 text-white px-3 py-1.5 xs:px-4 xs:py-2 rounded-full text-[10px] xs:text-xs font-black uppercase tracking-widest mb-4 xs:mb-6">Fundador</span>
+                        <h2 class="text-3xl xs:text-4xl sm:text-5xl lg:text-7xl font-black mb-2 xs:mb-3 sm:mb-4">
+                            Miguel <span class="text-yellow-300">Solorzano</span>
+                        </h2>
+                        <p class="text-lg xs:text-xl sm:text-2xl text-white/90 font-bold mb-4 xs:mb-5 sm:mb-6">Fundador</p>
+                        <div class="bg-white/10 backdrop-blur-sm rounded-2xl xs:rounded-3xl sm:rounded-4xl p-5 xs:p-6 sm:p-8 border border-white/20 mb-6 xs:mb-7 sm:mb-8">
+                            <p class="text-base xs:text-lg sm:text-xl lg:text-2xl leading-relaxed italic">
+                                "Aprendiz de todo, maestro de nada. Conectando ideas con ejecución para crear soluciones que transforman."
+                            </p>
+                        </div>
+                        <div class="flex justify-center lg:justify-start gap-2 xs:gap-3 sm:gap-4">
+                            <div class="w-10 h-10 xs:w-12 xs:h-12 sm:w-14 sm:h-14 bg-white/20 rounded-xl xs:rounded-xl sm:rounded-2xl flex items-center justify-center">
+                                <span class="material-symbols-outlined text-white text-lg xs:text-xl sm:text-2xl">business_center</span>
+                            </div>
+                            <div class="w-10 h-10 xs:w-12 xs:h-12 sm:w-14 sm:h-14 bg-white/20 rounded-xl xs:rounded-xl sm:rounded-2xl flex items-center justify-center">
+                                <span class="material-symbols-outlined text-white text-lg xs:text-xl sm:text-2xl">emoji_objects</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="carousel-item relative bg-gradient-to-br from-purple-600 to-vibrant-blue rounded-3xl xs:rounded-[2rem] sm:rounded-[3rem] p-6 xs:p-8 sm:p-12 lg:p-20 overflow-hidden min-h-[500px] xs:min-h-[550px] sm:min-h-[600px] items-center" data-slide="3">
+            <div class="relative z-10 w-full max-w-4xl mx-auto">
+                <div class="flex flex-col lg:flex-row items-center gap-6 xs:gap-8 sm:gap-12">
+                    <div class="lg:w-1/2 text-white text-center lg:text-right order-2 lg:order-1">
+                        <span class="inline-block bg-white/20 text-white px-3 py-1.5 xs:px-4 xs:py-2 rounded-full text-[10px] xs:text-xs font-black uppercase tracking-widest mb-4 xs:mb-6">Developer</span>
+                        <h2 class="text-3xl xs:text-4xl sm:text-5xl lg:text-7xl font-black mb-2 xs:mb-3 sm:mb-4">
+                            Julieth <span class="text-yellow-300">Bolaños</span>
+                        </h2>
+                        <p class="text-lg xs:text-xl sm:text-2xl text-white/90 font-bold mb-4 xs:mb-5 sm:mb-6">Backend & Frontend Developer</p>
+                        <div class="bg-white/10 backdrop-blur-sm rounded-2xl xs:rounded-3xl sm:rounded-4xl p-5 xs:p-6 sm:p-8 border border-white/20 mb-6 xs:mb-7 sm:mb-8">
+                            <p class="text-base xs:text-lg sm:text-xl lg:text-2xl leading-relaxed italic">
+                                "Diseñadora de cada interfaz y encargada de la lógica interna =D"
+                            </p>
+                        </div>
+                        <div class="flex justify-center lg:justify-end gap-2 xs:gap-3 sm:gap-4">
+                            <div class="w-10 h-10 xs:w-12 xs:h-12 sm:w-14 sm:h-14 bg-white/20 rounded-xl xs:rounded-xl sm:rounded-2xl flex items-center justify-center">
+                                <span class="material-symbols-outlined text-white text-lg xs:text-xl sm:text-2xl">code</span>
+                            </div>
+                            <div class="w-10 h-10 xs:w-12 xs:h-12 sm:w-14 sm:h-14 bg-white/20 rounded-xl xs:rounded-xl sm:rounded-2xl flex items-center justify-center">
+                                <span class="material-symbols-outlined text-white text-lg xs:text-xl sm:text-2xl">design_services</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="lg:w-1/2 flex justify-center order-1 lg:order-2">
+                        <div class="relative">
+                            <img src="https://i.imgur.com/vZZechx.png" 
+                                 alt="Julieth Bolaños" 
+                                 class="w-48 h-48 xs:w-56 xs:h-56 sm:w-64 sm:h-64 lg:w-96 lg:h-96 object-cover rounded-3xl xs:rounded-[2rem] sm:rounded-4xl shadow-2xl border-4 border-white"/>
+                            <div class="absolute -top-2 -left-2 xs:-top-3 xs:-left-3 sm:-top-4 sm:-left-4 w-12 h-12 xs:w-14 xs:h-14 sm:w-16 sm:h-16 bg-white rounded-xl xs:rounded-xl sm:rounded-2xl flex items-center justify-center shadow-xl">
+                                <span class="material-symbols-outlined text-vibrant-blue text-xl xs:text-2xl">favorite</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="flex justify-between items-center mt-8 xs:mt-10 sm:mt-12 px-2 xs:px-4">
+        <div class="flex gap-1.5 xs:gap-2">
+            <div class="w-8 xs:w-10 sm:w-12 h-1.5 bg-vibrant-blue rounded-full carousel-indicator"></div>
+            <div class="w-2 xs:w-2.5 sm:w-3 h-1.5 bg-gray-200 rounded-full carousel-indicator"></div>
+            <div class="w-2 xs:w-2.5 sm:w-3 h-1.5 bg-gray-200 rounded-full carousel-indicator"></div>
+        </div>
+        <div class="flex gap-2 xs:gap-3 sm:gap-4">
+            <button id="prevBtn" class="w-10 h-10 xs:w-12 xs:h-12 sm:w-14 sm:h-14 rounded-full border-2 border-gray-200 flex items-center justify-center hover:bg-pure-black hover:text-white transition-all bg-white">
+                <span class="material-symbols-outlined text-lg xs:text-xl">west</span>
+            </button>
+            <button id="nextBtn" class="w-10 h-10 xs:w-12 xs:h-12 sm:w-14 sm:h-14 rounded-full border-2 border-gray-200 flex items-center justify-center hover:bg-pure-black hover:text-white transition-all bg-white">
+                <span class="material-symbols-outlined text-lg xs:text-xl">east</span>
+            </button>
+        </div>
+    </div>
+</div>
+</section>
+<section class="py-16 xs:py-20 sm:py-24 px-4 xs:px-6 bg-pure-white" id="features">
+    <div class="max-w-7xl mx-auto">
+        <div class="mb-12 xs:mb-14 sm:mb-16">
+            <h2 class="text-3xl xs:text-4xl sm:text-5xl lg:text-6xl font-black tracking-tighter mb-3 xs:mb-4">
+                ¿Cómo funciona <span class="text-vibrant-blue">Figgo?</span>
+            </h2>
+            <p class="text-gray-500 font-bold text-base xs:text-lg">Un proceso simple para conectar talento con oportunidades.</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 xs:gap-5 sm:gap-6">
+            <div class="md:col-span-2 md:row-span-2 bg-pure-black rounded-3xl xs:rounded-4xl sm:rounded-5xl p-6 xs:p-8 sm:p-10 flex flex-col justify-between text-white relative overflow-hidden group">
+                <div class="relative z-10">
+                    <div class="w-12 h-12 xs:w-14 xs:h-14 sm:w-16 sm:h-16 bg-vibrant-blue rounded-2xl xs:rounded-2xl sm:rounded-3xl flex items-center justify-center mb-5 xs:mb-6 sm:mb-8 clay-icon">
+                        <span class="material-symbols-outlined text-white text-2xl xs:text-3xl">handshake</span>
+                    </div>
+                    <h3 class="text-2xl xs:text-3xl sm:text-4xl font-black mb-3 xs:mb-4 leading-tight">Conexión<br/>Directa.</h3>
+                    <p class="text-gray-400 font-medium text-sm xs:text-base sm:text-lg max-w-xs">Encuentra el talento perfecto o el proyecto ideal sin intermediarios.</p>
+                </div>
+                <div class="absolute -bottom-10 -right-10 w-48 h-48 xs:w-56 xs:h-56 sm:w-64 sm:h-64 bg-vibrant-blue/20 rounded-full blur-3xl group-hover:bg-vibrant-blue/40 transition-all duration-700"></div>
+                <div class="mt-8 xs:mt-10 sm:mt-12 relative z-10">
+                    <a href="https://wa.link/c2z31p" target="_blank" 
+                       onclick="registrarInteraccion('clic_whatsapp')"
+                       class="text-vibrant-blue font-black flex items-center gap-1 xs:gap-2 hover:gap-2 xs:hover:gap-3 sm:hover:gap-4 transition-all text-sm xs:text-base">
+                        Contáctanos <span class="material-symbols-outlined text-base xs:text-lg">arrow_forward</span>
+                    </a>
+                </div>
+            </div>
+            <div class="md:col-span-2 bg-sky-blue rounded-3xl xs:rounded-4xl sm:rounded-5xl p-6 xs:p-8 sm:p-10 glass-card border border-white/50 relative overflow-hidden">
+                <div class="flex flex-col md:flex-row items-center gap-5 xs:gap-6 sm:gap-8 h-full">
+                    <div class="flex-1">
+                        <h4 class="text-xl xs:text-2xl font-black mb-2">Publica tu Necesidad</h4>
+                        <p class="text-gray-600 font-medium text-sm xs:text-base">Describe qué servicio necesitas o qué talento ofreces en segundos.</p>
+                    </div>
+                    <div class="w-full md:w-1/3 h-24 xs:h-28 sm:h-32 bg-white/40 rounded-2xl xs:rounded-2xl sm:rounded-3xl border-2 border-white flex items-center justify-center">
+                        <span class="material-symbols-outlined text-vibrant-blue text-3xl xs:text-4xl sm:text-5xl">add_circle</span>
+                    </div>
+                </div>
+            </div>
+            <div class="bg-gray-50 rounded-3xl xs:rounded-4xl sm:rounded-5xl p-6 xs:p-8 sm:p-10 hover:bg-vibrant-blue hover:text-white transition-all group">
+                <div class="w-10 h-10 xs:w-11 xs:h-11 sm:w-12 sm:h-12 bg-white rounded-xl xs:rounded-xl sm:rounded-2xl flex items-center justify-center mb-4 xs:mb-5 sm:mb-6 shadow-sm group-hover:bg-white/20">
+                    <span class="material-symbols-outlined text-vibrant-blue group-hover:text-white text-xl xs:text-2xl">search</span>
+                </div>
+                <h4 class="text-lg xs:text-xl font-black mb-2">Encuentra</h4>
+                <p class="text-xs xs:text-sm opacity-70 font-bold">Busca o encuentra talento.</p>
+            </div>
+            <div class="bg-gray-50 rounded-3xl xs:rounded-4xl sm:rounded-5xl p-6 xs:p-8 sm:p-10 hover:bg-pure-black hover:text-white transition-all group">
+                <div class="w-10 h-10 xs:w-11 xs:h-11 sm:w-12 sm:h-12 bg-white rounded-xl xs:rounded-xl sm:rounded-2xl flex items-center justify-center mb-4 xs:mb-5 sm:mb-6 shadow-sm group-hover:bg-white/10">
+                    <span class="material-symbols-outlined text-vibrant-blue text-xl xs:text-2xl">chat</span>
+                </div>
+                <h4 class="text-lg xs:text-xl font-black mb-2">Conecta</h4>
+                <p class="text-xs xs:text-sm opacity-70 font-bold">Comunícate y acuerda.</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="py-16 xs:py-20 sm:py-24 bg-pure-black text-white rounded-t-[2rem] xs:rounded-t-[3rem] sm:rounded-t-[4rem] lg:rounded-t-[6rem]">
+<div class="max-w-7xl mx-auto px-4 xs:px-6">
+    <div class="flex flex-col md:flex-row items-start md:items-end justify-between mb-12 xs:mb-14 sm:mb-16 gap-6">
+        <div class="max-w-xl">
+            <span class="text-vibrant-blue font-black uppercase tracking-widest text-[10px] xs:text-xs">Testimonios Reales</span>
+            <h2 class="text-3xl xs:text-4xl sm:text-5xl lg:text-7xl font-black mt-3 xs:mt-4 leading-[1.1]">
+                Lo que dicen<br/><span class="text-vibrant-blue">nuestros usuarios.</span>
+            </h2>
+        </div>
+        <div id="estadisticasContainer" class="bg-white/10 backdrop-blur-sm rounded-2xl xs:rounded-3xl px-5 xs:px-6 py-3 xs:py-4">
+            <div class="flex items-center gap-2 xs:gap-3">
+                <span class="text-yellow-300 material-icons text-2xl xs:text-3xl">star</span>
+                <span id="promedioEstrellas" class="text-2xl xs:text-3xl sm:text-4xl font-black">0.0</span>
+                <span class="text-gray-300 text-sm xs:text-base">/ 5.0</span>
+            </div>
+            <p id="totalTestimonios" class="text-xs xs:text-sm text-gray-300 mt-1">0 testimonios</p>
+        </div>
+    </div>
+    <div class="bg-white/5 backdrop-blur-sm rounded-3xl xs:rounded-4xl sm:rounded-5xl p-5 xs:p-6 sm:p-8 lg:p-12 border border-white/10 mb-12 xs:mb-14 sm:mb-16">
+        <h3 class="text-2xl xs:text-3xl lg:text-4xl font-black mb-2 xs:mb-3 sm:mb-4">¡Comparte tu experiencia!</h3>
+        <p class="text-gray-300 text-sm xs:text-base sm:text-lg mb-6 xs:mb-7 sm:mb-8">Tu opinión nos ayuda a mejorar. Cuéntanos qué tal te va con Figgo (máximo 50 caracteres).</p>
+        <form id="testimonialForm" class="grid grid-cols-1 lg:grid-cols-2 gap-4 xs:gap-5 sm:gap-6">
+            <div>
+                <label class="block text-xs xs:text-sm font-bold text-gray-300 mb-1 xs:mb-2">Tu nombre</label>
+                <input type="text" id="userName" placeholder="Ej: Carlos Mendoza" required
+                       class="w-full px-4 xs:px-5 sm:px-6 py-3 xs:py-3.5 sm:py-4 bg-white/10 border border-white/20 rounded-xl xs:rounded-xl sm:rounded-2xl text-white placeholder-gray-400 focus:outline-none focus:border-vibrant-blue transition-all text-sm xs:text-base">
+            </div>
+            <div class="hidden">
+                <input type="email" id="userEmail" placeholder="tu@email.com" value="">
+            </div>
+            <div>
+                <label class="block text-xs xs:text-sm font-bold text-gray-300 mb-1 xs:mb-2">Tu profesión o cargo</label>
+                <input type="text" id="userRole" placeholder="Ej: Emprendedor" required
+                       class="w-full px-4 xs:px-5 sm:px-6 py-3 xs:py-3.5 sm:py-4 bg-white/10 border border-white/20 rounded-xl xs:rounded-xl sm:rounded-2xl text-white placeholder-gray-400 focus:outline-none focus:border-vibrant-blue transition-all text-sm xs:text-base">
+            </div>
+            <div class="lg:col-span-2">
+                <label class="block text-xs xs:text-sm font-bold text-gray-300 mb-1 xs:mb-2">Tu calificación</label>
+                <div class="star-rating">
+                    <input type="radio" name="rating" id="star5" value="5" required>
+                    <label for="star5" class="material-icons">star</label>
+                    <input type="radio" name="rating" id="star4" value="4">
+                    <label for="star4" class="material-icons">star</label>
+                    <input type="radio" name="rating" id="star3" value="3">
+                    <label for="star3" class="material-icons">star</label>
+                    <input type="radio" name="rating" id="star2" value="2">
+                    <label for="star2" class="material-icons">star</label>
+                    <input type="radio" name="rating" id="star1" value="1">
+                    <label for="star1" class="material-icons">star</label>
+                </div>
+            </div>
+            <div class="lg:col-span-2">
+                <label class="block text-xs xs:text-sm font-bold text-gray-300 mb-1 xs:mb-2">Tu comentario (máximo 50 caracteres)</label>
+                <div class="relative">
+                    <textarea id="userComment" rows="2" placeholder="Escribe tu experiencia con Figgo..." 
+                              class="w-full px-4 xs:px-5 sm:px-6 py-3 xs:py-3.5 sm:py-4 bg-white/10 border border-white/20 rounded-xl xs:rounded-xl sm:rounded-2xl text-white placeholder-gray-400 focus:outline-none focus:border-vibrant-blue transition-all text-sm xs:text-base"
+                              maxlength="50"
+                              oninput="contarCaracteres()"></textarea>
+                    <div id="contadorCaracteres" class="contador-caracteres absolute bottom-3 xs:bottom-4 right-3 xs:right-4 text-gray-400 text-xs">
+                        0/50
+                    </div>
+                </div>
+            </div>
+            <div class="lg:col-span-2 flex justify-end">
+                <button type="submit" id="submitBtn"
+                        class="w-full sm:w-auto bg-vibrant-blue text-white px-6 xs:px-8 sm:px-10 py-3 xs:py-3.5 sm:py-4 rounded-2xl xs:rounded-2xl sm:rounded-3xl font-black text-sm xs:text-base sm:text-lg hover:bg-deep-blue transition-all shadow-xl shadow-vibrant-blue/30 flex items-center justify-center gap-2 xs:gap-3 group disabled:opacity-50 disabled:cursor-not-allowed">
+                    <span class="material-symbols-outlined text-base xs:text-lg">rate_review</span>
+                    Enviar
+                    <span class="material-symbols-outlined group-hover:translate-x-1 transition-transform text-base xs:text-lg">send</span>
+                </button>
+            </div>
+        </form>
+    </div>
+    <div class="testimonios-container">
+        <div id="testimoniosWrapper" class="testimonios-wrapper">
+            <div class="testimonios-page">
+                <div class="col-span-3 text-center py-8 xs:py-10 sm:py-12">
+                    <div class="inline-block animate-spin rounded-full h-10 w-10 xs:h-12 xs:w-12 border-4 border-vibrant-blue border-t-transparent"></div>
+                    <p class="text-gray-300 mt-4 text-sm xs:text-base">Cargando testimonios...</p>
+                </div>
+            </div>
+        </div>
+        <button id="testimoniosPrevBtn" class="carousel-btn carousel-btn-prev">
+            <span class="material-symbols-outlined text-xl">chevron_left</span>
+        </button>
+        <button id="testimoniosNextBtn" class="carousel-btn carousel-btn-next">
+            <span class="material-symbols-outlined text-xl">chevron_right</span>
+        </button>
+    </div>
+    <div id="testimoniosDots" class="carousel-indicators"></div>
+</div>
+</section>
+<section class="py-16 xs:py-20 sm:py-24 px-4 xs:px-6 bg-gradient-to-br from-gray-900 to-pure-black text-white">
+<div class="max-w-7xl mx-auto">
+    <div class="text-center mb-12 xs:mb-14 sm:mb-16">
+        <span class="inline-block bg-vibrant-blue/20 text-vibrant-blue px-3 py-1.5 xs:px-4 xs:py-2 rounded-full text-[10px] xs:text-xs font-black uppercase tracking-widest mb-4 xs:mb-5 sm:mb-6 shadow-sm">
+            Para Profesionales
+        </span>
+        <h2 class="text-3xl xs:text-4xl sm:text-5xl lg:text-7xl font-black mb-4 xs:mb-5 sm:mb-6 leading-tight">
+            Ofrece tus <span class="text-vibrant-blue">servicios</span><br/>y conecta con clientes
+        </h2>
+        <p class="text-base xs:text-lg sm:text-xl text-gray-300 max-w-3xl mx-auto">
+            Crea tu perfil profesional, muestra tu especialidad y experiencia. 
+            Te recomendamos automáticamente a personas que buscan talento en tu área.
+        </p>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 xs:gap-5 sm:gap-6 md:gap-8 mb-12 xs:mb-14 sm:mb-16">
+        <div class="bg-white/5 backdrop-blur-sm rounded-3xl xs:rounded-4xl sm:rounded-5xl p-5 xs:p-6 sm:p-8 border border-white/10 hover:bg-white/10 transition-all group">
+            <div class="w-12 h-12 xs:w-14 xs:h-14 sm:w-16 sm:h-16 bg-vibrant-blue rounded-xl xs:rounded-xl sm:rounded-2xl flex items-center justify-center mb-4 xs:mb-5 sm:mb-6 clay-icon group-hover:scale-110 transition-transform">
+                <span class="material-symbols-outlined text-white text-2xl xs:text-3xl">badge</span>
+            </div>
+            <h3 class="text-xl xs:text-2xl font-black mb-2 xs:mb-3">1. Crea tu perfil</h3>
+            <p class="text-gray-400 text-sm xs:text-base leading-relaxed">Regístrate en minutos y construye un perfil profesional con tu experiencia y especialidad.</p>
+            <div class="mt-4 xs:mt-5 sm:mt-6 flex items-center text-vibrant-blue font-bold text-sm xs:text-base">
+                <span class="mr-2">Gratis</span>
+                <span class="material-symbols-outlined text-lg">bolt</span>
+            </div>
+        </div>
+        <div class="bg-white/5 backdrop-blur-sm rounded-3xl xs:rounded-4xl sm:rounded-5xl p-5 xs:p-6 sm:p-8 border border-white/10 hover:bg-white/10 transition-all group">
+            <div class="w-12 h-12 xs:w-14 xs:h-14 sm:w-16 sm:h-16 bg-vibrant-blue rounded-xl xs:rounded-xl sm:rounded-2xl flex items-center justify-center mb-4 xs:mb-5 sm:mb-6 clay-icon group-hover:scale-110 transition-transform">
+                <span class="material-symbols-outlined text-white text-2xl xs:text-3xl">star</span>
+            </div>
+            <h3 class="text-xl xs:text-2xl font-black mb-2 xs:mb-3">2. Destaca tu talento</h3>
+            <p class="text-gray-400 text-sm xs:text-base leading-relaxed">Muestra tus habilidades y proyectos. Los clientes te encontrarán por tu especialidad.</p>
+            <div class="mt-4 xs:mt-5 sm:mt-6 flex items-center text-vibrant-blue font-bold text-sm xs:text-base">
+                <span class="mr-2">Visibilidad</span>
+                <span class="material-symbols-outlined text-lg">trending_up</span>
+            </div>
+        </div>
+        <div class="bg-white/5 backdrop-blur-sm rounded-3xl xs:rounded-4xl sm:rounded-5xl p-5 xs:p-6 sm:p-8 border border-white/10 hover:bg-white/10 transition-all group">
+            <div class="w-12 h-12 xs:w-14 xs:h-14 sm:w-16 sm:h-16 bg-vibrant-blue rounded-xl xs:rounded-xl sm:rounded-2xl flex items-center justify-center mb-4 xs:mb-5 sm:mb-6 clay-icon group-hover:scale-110 transition-transform">
+                <span class="material-symbols-outlined text-white text-2xl xs:text-3xl">recommend</span>
+            </div>
+            <h3 class="text-xl xs:text-2xl font-black mb-2 xs:mb-3">3. Recibe clientes</h3>
+            <p class="text-gray-400 text-sm xs:text-base leading-relaxed">Te recomendamos a personas que buscan exactamente tu perfil. ¡Llegan clientes a ti!</p>
+            <div class="mt-4 xs:mt-5 sm:mt-6 flex items-center text-vibrant-blue font-bold text-sm xs:text-base">
+                <span class="mr-2">Match perfecto</span>
+                <span class="material-symbols-outlined text-lg">handshake</span>
+            </div>
+        </div>
+    </div>
+</div>
+</section>
+<section class="py-16 xs:py-20 sm:py-24 lg:py-32 px-4 xs:px-6">
+<div class="max-w-5xl mx-auto bg-vibrant-blue rounded-3xl xs:rounded-4xl sm:rounded-5xl lg:rounded-6xl p-8 xs:p-10 sm:p-12 lg:p-24 text-center relative overflow-hidden shadow-3xl shadow-vibrant-blue/40">
+    <div class="absolute -top-20 -left-20 w-48 h-48 xs:w-56 xs:h-56 sm:w-64 sm:h-64 bg-white/10 rounded-full"></div>
+    <div class="absolute -bottom-20 -right-20 w-64 h-64 xs:w-72 xs:h-72 sm:w-80 sm:h-80 lg:w-96 lg:h-96 bg-pure-black/10 rounded-full"></div>
+    <div class="relative z-10">
+        <h2 class="text-3xl xs:text-4xl sm:text-5xl lg:text-7xl font-black text-white mb-4 xs:mb-5 sm:mb-6 lg:mb-8 leading-tight">
+            ¿Listo para <span class="text-pure-black">conectar</span><br/>con talento?
+        </h2>
+        <p class="text-base xs:text-lg sm:text-xl text-white font-bold mb-8 xs:mb-10 sm:mb-12 max-w-xl mx-auto opacity-90">
+            Únete a la comunidad que está transformando cómo se conectan servicios y talento.
+        </p>
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-3 xs:gap-4">
+            <a href="https://wa.link/c2z31p" target="_blank" 
+               onclick="registrarInteraccion('clic_whatsapp')"
+               class="w-full sm:w-auto bg-pure-black text-white px-8 xs:px-10 sm:px-12 py-4 xs:py-5 sm:py-6 rounded-2xl xs:rounded-2xl sm:rounded-3xl font-black text-sm xs:text-base sm:text-lg lg:text-xl hover:scale-105 transition-all shadow-2xl">
+                Contactar por WhatsApp
+            </a>
+            <button onclick="window.open('https://drive.google.com/drive/folders/1NUgzUXdH_woAGR9IkOUbwOJ4IVGqnvoR?usp=sharing', '_blank'); registrarInteraccion('clic_ver_demo')"
+                    class="w-full sm:w-auto bg-white text-vibrant-blue px-8 xs:px-10 sm:px-12 py-4 xs:py-5 sm:py-6 rounded-2xl xs:rounded-2xl sm:rounded-3xl font-black text-sm xs:text-base sm:text-lg lg:text-xl hover:bg-sky-blue transition-all">
+                Ver Demo
+            </button>
+        </div>
+        <p class="mt-6 xs:mt-7 sm:mt-8 text-white/60 font-bold text-xs xs:text-sm">Totalmente gratuito para comenzar.</p>
+    </div>
+</div>
+</section>
+</main>
+<footer class="bg-pure-white pt-16 xs:pt-20 sm:pt-24 pb-8 xs:pb-10 sm:pb-12 px-4 xs:px-6">
+<div class="max-w-7xl mx-auto">
+    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-8 xs:gap-10 sm:gap-12 mb-12 xs:mb-14 sm:mb-20">
+        <div class="col-span-1 md:col-span-1">
+            <div class="flex items-center gap-2 mb-4 xs:mb-5 sm:mb-6 md:mb-8">
+                <div class="w-8 h-8 bg-vibrant-blue rounded-lg flex items-center justify-center rotate-3">
+                    <span class="material-symbols-outlined text-white text-sm font-bold">rocket</span>
+                </div>
+                <span class="text-lg xs:text-xl font-black tracking-tighter"><span class="text-pure-black">fig</span><span class="text-vibrant-blue">go.</span></span>
+            </div>
+            <p class="text-gray-500 text-sm xs:text-base mb-6 xs:mb-7 sm:mb-8 leading-relaxed">Conectando talento con oportunidades, simplificando proyectos.</p>
+            <div class="flex gap-2 xs:gap-3">
+                <a href="https://wa.link/c2z31p" target="_blank" 
+                   onclick="registrarInteraccion('clic_whatsapp')"
+                   class="w-10 h-10 xs:w-11 xs:h-11 sm:w-12 sm:h-12 bg-gray-100 rounded-xl flex items-center justify-center hover:bg-vibrant-blue hover:text-white transition-all">
+                    <span class="material-icons text-lg xs:text-xl">whatsapp</span>
+                </a>
+                <a href="mailto:monsitoosito@gmail.com" 
+                   class="w-10 h-10 xs:w-11 xs:h-11 sm:w-12 sm:h-12 bg-gray-100 rounded-xl flex items-center justify-center hover:bg-vibrant-blue hover:text-white transition-all">
+                    <span class="material-icons text-lg xs:text-xl">email</span>
+                </a>
+            </div>
+        </div>
+        <div>
+            <h6 class="font-bold text-xs xs:text-sm uppercase tracking-widest mb-4 xs:mb-5 sm:mb-6 md:mb-8 text-gray-500">La App</h6>
+            <ul class="space-y-2 xs:space-y-3 sm:space-y-4">
+                <li><a class="text-gray-400 hover:text-vibrant-blue transition-colors text-sm xs:text-base" href="#features">¿Cómo funciona?</a></li>
+                <li><a class="text-gray-400 hover:text-vibrant-blue transition-colors text-sm xs:text-base" href="#">Para Clientes</a></li>
+                <li><a class="text-gray-400 hover:text-vibrant-blue transition-colors text-sm xs:text-base" href="#">Para Talentos</a></li>
+            </ul>
+        </div>
+        <div>
+            <h6 class="font-bold text-xs xs:text-sm uppercase tracking-widest mb-4 xs:mb-5 sm:mb-6 md:mb-8 text-gray-500">Contacto</h6>
+            <ul class="space-y-2 xs:space-y-3 sm:space-y-4">
+                <li class="flex items-center gap-2 text-gray-400 text-sm xs:text-base">
+                    <span class="material-icons text-vibrant-blue text-base">email</span>
+                    <a href="mailto:monsitoosito@gmail.com" class="hover:text-vibrant-blue transition-colors">monsitoosito@gmail.com</a>
+                </li>
+                <li class="flex items-center gap-2 text-gray-400 text-sm xs:text-base">
+                    <span class="material-icons text-vibrant-blue text-base">whatsapp</span>
+                    <a href="https://wa.link/c2z31p" target="_blank" class="hover:text-vibrant-blue transition-colors">Contáctanos</a>
+                </li>
+            </ul>
+        </div>
+    </div>
+    <div class="pt-6 xs:pt-7 sm:pt-8 border-t border-gray-200 flex justify-center">
+        <p class="text-xs xs:text-sm text-gray-400">© 2024 Figgo. Conectando talento y oportunidades.</p>
+    </div>
+</div>
+</footer>
+<script>
+function contarCaracteres() {
+    const comentario = document.getElementById('userComment');
+    const contador = document.getElementById('contadorCaracteres');
+    const submitBtn = document.getElementById('submitBtn');
+    const numCaracteres = comentario.value.length;
+    contador.textContent = `${numCaracteres}/50`;
+    if (numCaracteres > 50) {
+        contador.classList.add('caracteres-excedidos');
+        submitBtn.disabled = true;
+    } else {
+        contador.classList.remove('caracteres-excedidos');
+        submitBtn.disabled = false;
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    registrarVisita();
+    gestionarTiempoReal();
+    
+    const slides = document.querySelectorAll('.carousel-item');
+    const indicators = document.querySelectorAll('.carousel-indicator');
+    const prevBtn = document.getElementById('prevBtn');
+    const nextBtn = document.getElementById('nextBtn');
+    let currentSlide = 0;
+    let autoSlideInterval;
+    
+    function showSlide(index) {
+        if (index < 0) index = slides.length - 1;
+        if (index >= slides.length) index = 0;
+        slides.forEach(slide => {
+            slide.classList.remove('active');
+            slide.style.display = 'none';
+        });
+        slides[index].style.display = 'flex';
+        slides[index].classList.add('active');
+        indicators.forEach((indicator, i) => {
+            indicator.classList.remove('bg-vibrant-blue', 'w-8', 'xs:w-10', 'sm:w-12');
+            indicator.classList.add('bg-gray-200', 'w-2', 'xs:w-2.5', 'sm:w-3');
+            if (i === index) {
+                indicator.classList.remove('bg-gray-200', 'w-2', 'xs:w-2.5', 'sm:w-3');
+                indicator.classList.add('bg-vibrant-blue', 'w-8', 'xs:w-10', 'sm:w-12');
+            }
+        });
+        currentSlide = index;
+    }
+    
+    function nextSlide() {
+        let nextIndex = currentSlide + 1;
+        if (nextIndex >= slides.length) nextIndex = 0;
+        showSlide(nextIndex);
+    }
+    
+    function prevSlide() {
+        let prevIndex = currentSlide - 1;
+        if (prevIndex < 0) prevIndex = slides.length - 1;
+        showSlide(prevIndex);
+    }
+    
+    function startAutoSlide() {
+        stopAutoSlide();
+        autoSlideInterval = setInterval(nextSlide, 8000);
+    }
+    
+    function stopAutoSlide() {
+        if (autoSlideInterval) {
+            clearInterval(autoSlideInterval);
+            autoSlideInterval = null;
+        }
+    }
+    
+    if (prevBtn) {
+        prevBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            prevSlide();
+            stopAutoSlide();
+            startAutoSlide();
+        });
+    }
+    
+    if (nextBtn) {
+        nextBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            nextSlide();
+            stopAutoSlide();
+            startAutoSlide();
+        });
+    }
+    
+    indicators.forEach((indicator, index) => {
+        indicator.addEventListener('click', function(e) {
+            e.preventDefault();
+            showSlide(index);
+            stopAutoSlide();
+            startAutoSlide();
+        });
+    });
+    
+    showSlide(0);
+    startAutoSlide();
+    
+    const carruselContainer = document.getElementById('carouselContainer');
+    if (carruselContainer) {
+        carruselContainer.addEventListener('mouseenter', stopAutoSlide);
+        carruselContainer.addEventListener('mouseleave', startAutoSlide);
+    }
+});
+
+let testimoniosCurrentPage = 0;
+let testimoniosTotalPages = 0;
+let testimoniosInterval;
+
+function initTestimoniosCarousel() {
+    const wrapper = document.getElementById('testimoniosWrapper');
+    const pages = wrapper.children;
+    const dotsContainer = document.getElementById('testimoniosDots');
+    testimoniosTotalPages = pages.length;
+    testimoniosCurrentPage = 0;
+    
+    if (testimoniosTotalPages <= 1) {
+        const prevBtn = document.getElementById('testimoniosPrevBtn');
+        const nextBtn = document.getElementById('testimoniosNextBtn');
+        if (prevBtn) prevBtn.style.display = 'none';
+        if (nextBtn) nextBtn.style.display = 'none';
+    } else {
+        const prevBtn = document.getElementById('testimoniosPrevBtn');
+        const nextBtn = document.getElementById('testimoniosNextBtn');
+        if (prevBtn) prevBtn.style.display = 'flex';
+        if (nextBtn) nextBtn.style.display = 'flex';
+    }
+    
+    dotsContainer.innerHTML = '';
+    for (let i = 0; i < testimoniosTotalPages; i++) {
+        const dot = document.createElement('div');
+        dot.className = `carousel-dot ${i === 0 ? 'active' : ''}`;
+        dot.addEventListener('click', () => goToTestimoniosPage(i));
+        dotsContainer.appendChild(dot);
+    }
+    updateTestimoniosCarousel();
+}
+
+function updateTestimoniosCarousel() {
+    const wrapper = document.getElementById('testimoniosWrapper');
+    if (wrapper) wrapper.style.transform = `translateX(-${testimoniosCurrentPage * 100}%)`;
+    const dots = document.querySelectorAll('.carousel-dot');
+    dots.forEach((dot, index) => {
+        if (index === testimoniosCurrentPage) dot.classList.add('active');
+        else dot.classList.remove('active');
+    });
+}
+
+function nextTestimoniosPage() {
+    if (testimoniosTotalPages === 0) return;
+    testimoniosCurrentPage = (testimoniosCurrentPage + 1) % testimoniosTotalPages;
+    updateTestimoniosCarousel();
+}
+
+function prevTestimoniosPage() {
+    if (testimoniosTotalPages === 0) return;
+    testimoniosCurrentPage = (testimoniosCurrentPage - 1 + testimoniosTotalPages) % testimoniosTotalPages;
+    updateTestimoniosCarousel();
+}
+
+function goToTestimoniosPage(index) {
+    if (index >= 0 && index < testimoniosTotalPages) {
+        testimoniosCurrentPage = index;
+        updateTestimoniosCarousel();
+    }
+}
+
+function startTestimoniosAutoSlide() {
+    if (testimoniosTotalPages > 1) {
+        testimoniosInterval = setInterval(nextTestimoniosPage, 8000);
+    }
+}
+
+function stopTestimoniosAutoSlide() {
+    clearInterval(testimoniosInterval);
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    function actualizarEstadisticas() {
+        testimoniosRef.once('value', (snapshot) => {
+            const testimonios = snapshot.val();
+            if (testimonios) {
+                const valores = Object.values(testimonios);
+                let sumaEstrellas = 0;
+                valores.forEach(testimonio => sumaEstrellas += testimonio.estrellas || 5);
+                const promedio = (sumaEstrellas / valores.length).toFixed(1);
+                const total = valores.length;
+                const promedioEl = document.getElementById('promedioEstrellas');
+                const totalEl = document.getElementById('totalTestimonios');
+                if (promedioEl) promedioEl.textContent = promedio;
+                if (totalEl) totalEl.textContent = `${total} testimonios`;
+                estadisticasRef.set({
+                    promedio: parseFloat(promedio),
+                    total: total,
+                    ultimaActualizacion: Date.now()
+                });
+            }
+        });
+    }
+    
+    function cargarTestimonios() {
+        const wrapper = document.getElementById('testimoniosWrapper');
+        if (!wrapper) return;
+        
+        testimoniosRef.orderByChild('timestamp').on('value', (snapshot) => {
+            const testimonios = snapshot.val();
+            wrapper.innerHTML = '';
+            
+            if (testimonios) {
+                const testimoniosArray = Object.entries(testimonios).map(([id, data]) => ({
+                    id,
+                    ...data
+                })).sort((a, b) => b.timestamp - a.timestamp);
+                
+                if (testimoniosArray.length === 0) {
+                    wrapper.innerHTML = `<div class="testimonios-page"><div class="col-span-3 text-center py-8 xs:py-10 sm:py-12"><span class="material-symbols-outlined text-5xl xs:text-6xl text-gray-500 mb-4">reviews</span><p class="text-gray-300 text-sm xs:text-base sm:text-lg">Sé el primero en compartir tu experiencia con Figgo 🚀</p></div></div>`;
+                } else {
+                    for (let i = 0; i < testimoniosArray.length; i += 3) {
+                        const page = document.createElement('div');
+                        page.className = 'testimonios-page';
+                        for (let j = i; j < i + 3 && j < testimoniosArray.length; j++) {
+                            const testimonio = testimoniosArray[j];
+                            const iniciales = testimonio.nombre.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
+                            const nombreLower = testimonio.nombre.toLowerCase();
+                            const esEspecial = nombreLower.includes('miguel') || nombreLower.includes('juli') || nombreLower.includes('spike');
+                            const nombreClass = esEspecial ? 'nombre-neon font-black text-sm xs:text-base' : 'font-black text-sm xs:text-base';
+                            let estrellasHTML = '';
+                            for (let k = 0; k < 5; k++) {
+                                estrellasHTML += k < testimonio.estrellas 
+                                    ? '<span class="material-icons text-yellow-300 text-base xs:text-lg">star</span>'
+                                    : '<span class="material-icons text-gray-500 text-base xs:text-lg">star</span>';
+                            }
+                            const card = document.createElement('div');
+                            card.className = 'testimonial-card bg-white/5 p-5 xs:p-6 sm:p-8 rounded-2xl xs:rounded-3xl sm:rounded-4xl border border-white/10 backdrop-blur-sm hover:bg-white/10 transition-colors';
+                            card.innerHTML = `
+                                <div class="flex gap-1 mb-3 xs:mb-4">${estrellasHTML}</div>
+                                <p class="text-sm xs:text-base sm:text-lg font-bold leading-relaxed mb-4 xs:mb-5 sm:mb-6">"${testimonio.comentario}"</p>
+                                <div class="flex items-center gap-2 xs:gap-3 mt-auto">
+                                    <div class="w-10 h-10 xs:w-11 xs:h-11 sm:w-12 sm:h-12 bg-gradient-to-br from-vibrant-blue to-purple-600 rounded-xl xs:rounded-xl sm:rounded-2xl flex items-center justify-center">
+                                        <span class="text-white font-black text-sm xs:text-base sm:text-lg">${iniciales}</span>
+                                    </div>
+                                    <div>
+                                        <h5 class="${nombreClass}">${testimonio.nombre}</h5>
+                                        <p class="text-vibrant-blue text-[10px] xs:text-xs font-bold">${testimonio.cargo}</p>
+                                    </div>
+                                </div>
+                            `;
+                            page.appendChild(card);
+                        }
+                        wrapper.appendChild(page);
+                    }
+                }
+                setTimeout(() => {
+                    initTestimoniosCarousel();
+                    startTestimoniosAutoSlide();
+                }, 100);
+                actualizarEstadisticas();
+            } else {
+                wrapper.innerHTML = `<div class="testimonios-page"><div class="col-span-3 text-center py-8 xs:py-10 sm:py-12"><span class="material-symbols-outlined text-5xl xs:text-6xl text-gray-500 mb-4">reviews</span><p class="text-gray-300 text-sm xs:text-base sm:text-lg">Sé el primero en compartir tu experiencia con Figgo 🚀</p></div></div>`;
+                setTimeout(() => initTestimoniosCarousel(), 100);
+                const promedioEl = document.getElementById('promedioEstrellas');
+                const totalEl = document.getElementById('totalTestimonios');
+                if (promedioEl) promedioEl.textContent = '0.0';
+                if (totalEl) totalEl.textContent = '0 testimonios';
+            }
+        });
+    }
+    
+    const form = document.getElementById('testimonialForm');
+    if (form) {
+        form.addEventListener('submit', function(e) {
+            e.preventDefault();
+            const nombre = document.getElementById('userName')?.value || '';
+            const email = document.getElementById('userEmail')?.value || '';
+            const cargo = document.getElementById('userRole')?.value || '';
+            const comentario = document.getElementById('userComment')?.value || '';
+            const estrellas = document.querySelector('input[name="rating"]:checked')?.value || '5';
+            if (comentario.length > 50) {
+                alert(`Máximo 50 caracteres. Tienes ${comentario.length}`);
+                return;
+            }
+            const nuevoTestimonio = {
+                nombre: nombre,
+                email: email,
+                cargo: cargo,
+                comentario: comentario,
+                estrellas: parseInt(estrellas),
+                timestamp: Date.now(),
+                fecha: new Date().toLocaleDateString('es-ES')
+            };
+            testimoniosRef.push(nuevoTestimonio)
+                .then(() => {
+                    clasificarReseña(parseInt(estrellas));
+                    registrarInteraccion('envio_testimonio');
+                    form.reset();
+                    const contador = document.getElementById('contadorCaracteres');
+                    if (contador) contador.textContent = '0/50';
+                    document.querySelectorAll('input[name="rating"]').forEach(radio => radio.checked = false);
+                    const btn = document.getElementById('submitBtn');
+                    if (btn) {
+                        const originalContent = btn.innerHTML;
+                        btn.innerHTML = '<span class="material-symbols-outlined">check_circle</span> Enviado!';
+                        btn.disabled = true;
+                        setTimeout(() => {
+                            btn.innerHTML = originalContent;
+                            btn.disabled = false;
+                        }, 2000);
+                    }
+                })
+                .catch((error) => console.error('Error:', error));
+        });
+    }
+    
+    const userComment = document.getElementById('userComment');
+    if (userComment) userComment.addEventListener('input', contarCaracteres);
+    cargarTestimonios();
+    
+    setTimeout(() => {
+        const prevBtn = document.getElementById('testimoniosPrevBtn');
+        const nextBtn = document.getElementById('testimoniosNextBtn');
+        const container = document.querySelector('.testimonios-container');
+        if (prevBtn) prevBtn.addEventListener('click', () => { prevTestimoniosPage(); stopTestimoniosAutoSlide(); startTestimoniosAutoSlide(); });
+        if (nextBtn) nextBtn.addEventListener('click', () => { nextTestimoniosPage(); stopTestimoniosAutoSlide(); startTestimoniosAutoSlide(); });
+        if (container) {
+            container.addEventListener('mouseenter', stopTestimoniosAutoSlide);
+            container.addEventListener('mouseleave', startTestimoniosAutoSlide);
+        }
+    }, 500);
+});
+
+window.contarCaracteres = contarCaracteres;
+</script>
+</body>
+</html>
